@@ -151,6 +151,32 @@ SolverGodunovHydro<dim, device_t>::SolverGodunovHydro(ParallelEnv const & par_en
 
   m_godunov_implem = create_godunov_implem(m_godunov_impl_version);
 
+  // register stencil for MPI ghost exchange
+#ifdef KALYPSSO_CORE_USE_MPI
+  m_amr_mgr.register_mirror_bit_mask(m_block_sizes,
+                                     get_shift<dim>(-2),
+                                     m_block_sizes + 2 * 2,
+                                     core::MirrorAndGhostBitMaskArrayType::CELL_CENTER);
+  {
+    auto flux_block_sizes_x = m_block_sizes;
+    flux_block_sizes_x[IX] += 1;
+    m_amr_mgr.register_mirror_bit_mask(flux_block_sizes_x,
+                                       core::MirrorAndGhostBitMaskArrayType::FLUX_X);
+  }
+  {
+    auto flux_block_sizes_y = m_block_sizes;
+    flux_block_sizes_y[IY] += 1;
+    m_amr_mgr.register_mirror_bit_mask(flux_block_sizes_y,
+                                       core::MirrorAndGhostBitMaskArrayType::FLUX_Y);
+  }
+  if constexpr (dim == 3)
+  {
+    auto flux_block_sizes_z = m_block_sizes;
+    flux_block_sizes_z[IZ] += 1;
+    m_amr_mgr.register_mirror_bit_mask(flux_block_sizes_z,
+                                       core::MirrorAndGhostBitMaskArrayType::FLUX_Z);
+  }
+#endif
   /*
    * perform init condition
    */
