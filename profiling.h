@@ -51,6 +51,7 @@ BETTER_ENUM(ProfilingZone, uint32_t,
     NUM_SCHEME,
       NUM_SCHEME_CONV_PRIM,
       NUM_SCHEME_EXCHANGE_Q_MIRROR_GHOST,
+      NUM_SCHEME_MPI_EXCHANGE,
       NUM_SCHEME_SLOPES,
       NUM_SCHEME_COMPUTE_FLUXES,
       NUM_SCHEME_COMPUTE_VISCOUS_FLUXES,
@@ -85,6 +86,7 @@ private:
       ADD_CASE(NUM_SCHEME,                        "NUM::SCHEME                            ", FullRed);
       ADD_CASE(NUM_SCHEME_CONV_PRIM,              "NUM::SCHEME::CONV_PRIM                 ", LightRed);
       ADD_CASE(NUM_SCHEME_EXCHANGE_Q_MIRROR_GHOST,"NUM::SCHEME::EXCHANGE_Q_MIRROR_GHOST   ", LightRed);
+      ADD_CASE(NUM_SCHEME_MPI_EXCHANGE,           "NUM::SCHEME::MPI_EXCHANGE              ", LightRed);
       ADD_CASE(NUM_SCHEME_SLOPES,                 "NUM::SCHEME::SLOPES                    ", Salmon);
       ADD_CASE(NUM_SCHEME_COMPUTE_FLUXES,         "NUM::SCHEME::COMPUTE_FLUXES            ", Coral);
       ADD_CASE(NUM_SCHEME_COMPUTE_VISCOUS_FLUXES, "NUM::SCHEME::COMPUTE_VISCOUS_FLUXES    ", Coral);
