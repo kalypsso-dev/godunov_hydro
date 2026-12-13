@@ -177,11 +177,15 @@ SolverGodunovHydro<dim, device_t>::SolverGodunovHydro(ParallelEnv const & par_en
                                        core::MirrorAndGhostBitMaskArrayType::FLUX_Z);
   }
 #endif
+
   /*
    * perform init condition
    */
   // analytical initial conditions or restart
   init(*this);
+
+  // make sure AMR mesh is up-to-date even after a restart
+  m_amr_mgr.rebuild(false);
 
   // copy U into U2
   Kokkos::deep_copy(m_U2.logical_view(), m_U.logical_view());
