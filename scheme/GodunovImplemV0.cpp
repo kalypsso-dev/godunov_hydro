@@ -253,7 +253,7 @@ GodunovImplemV0<dim, device_t>::compute_limited_slopes()
                                                              num_quadrants_to_process,
                                                              this->m_hydro_settings);
 
-} // GodunovImplemV0<dim, device_t>::compute_limited_slopes_in_owned_and_ghosts
+} // GodunovImplemV0<dim, device_t>::compute_limited_slopes
 
 // =====================================================================
 // =====================================================================
