@@ -65,7 +65,10 @@ GodunovImplemV0<dim, device_t>::total_mem_size_in_bytes()
 {
   uint64_t total = 0;
   total += m_Q_ghosted.allocated_size_in_bytes();
-  total += m_Q_ghosted_mg.allocated_size_in_bytes();
+  if (!this->m_mesh_ghost_exchanger_use_maked_data)
+  {
+    total += m_Q_ghosted_mg.allocated_size_in_bytes();
+  }
   total += m_Slopes_x.allocated_size_in_bytes();
   total += m_Slopes_y.allocated_size_in_bytes();
   total += m_Slopes_z.allocated_size_in_bytes();
