@@ -996,10 +996,10 @@ SolverGodunovHydro<dim, device_t>::synchronize_mpi_ghost_data(
 
   KALYPSSO_PROFILING_REGION_HOST(m_profiling_mgr, AMR_CYCLE_SYNC_MPI_GHOSTS);
 
-  const auto mesh_ghost_exchanger_use_maked_data =
-    m_config_map.getBool("amr", "mesh_ghost_exchanger_use_maked_data", false);
+  const auto mesh_ghost_exchanger_use_masked_data =
+    m_config_map.getBool("amr", "mesh_ghost_exchanger_use_masked_data", true);
 
-  if (mesh_ghost_exchanger_use_maked_data)
+  if (mesh_ghost_exchanger_use_masked_data)
   {
     m_amr_mgr.get_mesh_ghosts_exchanger_masked_data().exchange(data, 0);
   }

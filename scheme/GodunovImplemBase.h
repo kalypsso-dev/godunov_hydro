@@ -60,7 +60,7 @@ public:
     , m_amr_mgr(amr_mgr)
     , m_viscosity(config_map)
     , m_mesh_ghost_exchanger_use_maked_data(
-        config_map.getBool("amr", "mesh_ghost_exchanger_use_maked_data", false))
+        config_map.getBool("amr", "mesh_ghost_exchanger_use_masked_data", true))
   {}
 
   virtual ~GodunovImplemBase() = default;
