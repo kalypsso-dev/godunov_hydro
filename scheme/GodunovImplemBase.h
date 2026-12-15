@@ -59,7 +59,7 @@ public:
     , m_profiling_mgr(profiling_manager)
     , m_amr_mgr(amr_mgr)
     , m_viscosity(config_map)
-    , m_mesh_ghost_exchanger_use_maked_data(
+    , m_mesh_ghost_exchanger_use_masked_data(
         config_map.getBool("amr", "mesh_ghost_exchanger_use_masked_data", true))
   {}
 
@@ -163,7 +163,7 @@ public:
   ViscosityParams m_viscosity;
 
   //! MPI exchange type
-  bool m_mesh_ghost_exchanger_use_maked_data;
+  bool m_mesh_ghost_exchanger_use_masked_data;
 
 }; // class GodunovImplemBase
 
