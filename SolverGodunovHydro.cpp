@@ -151,11 +151,41 @@ SolverGodunovHydro<dim, device_t>::SolverGodunovHydro(ParallelEnv const & par_en
 
   m_godunov_implem = create_godunov_implem(m_godunov_impl_version);
 
+  // register stencil for MPI ghost exchange
+#ifdef KALYPSSO_CORE_USE_MPI
+  m_amr_mgr.register_mirror_bit_mask(m_block_sizes,
+                                     get_shift<dim>(-2),
+                                     m_block_sizes + 2 * 2,
+                                     core::MirrorAndGhostBitMaskArrayType::CELL_CENTER);
+  {
+    auto flux_block_sizes_x = m_block_sizes;
+    flux_block_sizes_x[IX] += 1;
+    m_amr_mgr.register_mirror_bit_mask(flux_block_sizes_x,
+                                       core::MirrorAndGhostBitMaskArrayType::FLUX_X);
+  }
+  {
+    auto flux_block_sizes_y = m_block_sizes;
+    flux_block_sizes_y[IY] += 1;
+    m_amr_mgr.register_mirror_bit_mask(flux_block_sizes_y,
+                                       core::MirrorAndGhostBitMaskArrayType::FLUX_Y);
+  }
+  if constexpr (dim == 3)
+  {
+    auto flux_block_sizes_z = m_block_sizes;
+    flux_block_sizes_z[IZ] += 1;
+    m_amr_mgr.register_mirror_bit_mask(flux_block_sizes_z,
+                                       core::MirrorAndGhostBitMaskArrayType::FLUX_Z);
+  }
+#endif
+
   /*
    * perform init condition
    */
   // analytical initial conditions or restart
   init(*this);
+
+  // make sure AMR mesh is up-to-date even after a restart
+  m_amr_mgr.rebuild(false);
 
   // copy U into U2
   Kokkos::deep_copy(m_U2.logical_view(), m_U.logical_view());
@@ -756,7 +786,7 @@ SolverGodunovHydro<dim, device_t>::total_mem_size_in_bytes()
   total += m_godunov_implem->total_mem_size_in_bytes();
 
 #ifdef KALYPSSO_CORE_USE_MPI
-  total += m_amr_mgr.get_mesh_ghosts_exchanger().allocated_size_in_bytes();
+  total += m_amr_mgr.allocated_size_in_bytes();
 #endif
 
   return total;
@@ -966,7 +996,17 @@ SolverGodunovHydro<dim, device_t>::synchronize_mpi_ghost_data(
 
   KALYPSSO_PROFILING_REGION_HOST(m_profiling_mgr, AMR_CYCLE_SYNC_MPI_GHOSTS);
 
-  m_amr_mgr.get_mesh_ghosts_exchanger().exchange(data);
+  const auto mesh_ghost_exchanger_use_masked_data =
+    m_config_map.getBool("amr", "mesh_ghost_exchanger_use_masked_data", true);
+
+  if (mesh_ghost_exchanger_use_masked_data)
+  {
+    m_amr_mgr.get_mesh_ghosts_exchanger_masked_data().exchange(data, 0);
+  }
+  else
+  {
+    m_amr_mgr.get_mesh_ghosts_exchanger().exchange(data);
+  }
 
 #endif // KALYPSSO_CORE_USE_MPI
 

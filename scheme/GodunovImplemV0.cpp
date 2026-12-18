@@ -40,7 +40,10 @@ GodunovImplemV0<dim, device_t>::resize_auxiliary_data()
 
   // note: m_Q_ghosted_mg is sized with the number of mirror + number of ghost quadrants,
   // because ghost quadrant will be populated with MeshGhostsExchanger
-  m_Q_ghosted_mg.resize(num_mirrors + num_ghosts);
+  if (!this->m_mesh_ghost_exchanger_use_masked_data)
+  {
+    m_Q_ghosted_mg.resize(num_mirrors + num_ghosts);
+  }
 
   m_Slopes_x.resize(num_owned + num_ghosts);
   m_Slopes_y.resize(num_owned + num_ghosts);
@@ -62,7 +65,10 @@ GodunovImplemV0<dim, device_t>::total_mem_size_in_bytes()
 {
   uint64_t total = 0;
   total += m_Q_ghosted.allocated_size_in_bytes();
-  total += m_Q_ghosted_mg.allocated_size_in_bytes();
+  if (!this->m_mesh_ghost_exchanger_use_masked_data)
+  {
+    total += m_Q_ghosted_mg.allocated_size_in_bytes();
+  }
   total += m_Slopes_x.allocated_size_in_bytes();
   total += m_Slopes_y.allocated_size_in_bytes();
   total += m_Slopes_z.allocated_size_in_bytes();
@@ -96,53 +102,39 @@ GodunovImplemV0<dim, device_t>::do_time_step(DataArrayBlock_t const & U,
   // start main computation
   KALYPSSO_PROFILING_REGION_DEVICE(this->m_profiling_mgr, NUM_SCHEME);
 
-  // convert conservative variable into primitives ones m_U ==> m_Q_ghosted_mg
-  // also perform a half time step gravity predictor
-  this->convert_to_primitives_in_mirror_quads(U);
+  if (!this->m_mesh_ghost_exchanger_use_masked_data)
+  {
+    // convert conservative variable into primitives ones m_U ==> m_Q_ghosted_mg
+    // also perform a half time step gravity predictor
+    this->convert_to_primitives_in_mirror_quads(U);
 
-  // do mpi comm to populate ghosts quads in m_Q_ghosted_mg (see MeshGhostExchanger)
-  this->mpi_exchange_mirrors_and_ghosts(m_Q_ghosted_mg);
+    // do mpi comm to populate ghosts quads in m_Q_ghosted_mg (see MeshGhostExchanger)
+    this->mpi_exchange_mirrors_and_ghosts(m_Q_ghosted_mg);
+  }
 
   // update primitive variables in owned quadrants + copy ghost quads
   this->convert_to_primitives(U);
 
-  this->compute_limited_slopes_in_owned_and_ghosts();
+  this->compute_limited_slopes();
 
   //
-  // compute flux along X, store and update
+  // compute flux, store, MPI exchange and update
   //
-  this->compute_fluxes_and_store_in_owned_and_ghosts(dt, IX);
-  this->read_fluxes_and_update_in_owned(U2, dt, IX);
-
-
-  //
-  // compute flux along Y, store and update
-  //
-  this->compute_fluxes_and_store_in_owned_and_ghosts(dt, IY);
-  this->read_fluxes_and_update_in_owned(U2, dt, IY);
-
-
-  //
-  // compute flux along Z, store and update
-  //
+  this->compute_fluxes_and_update(U2, dt, IX);
+  this->compute_fluxes_and_update(U2, dt, IY);
   if constexpr (dim == 3)
   {
-    this->compute_fluxes_and_store_in_owned_and_ghosts(dt, IZ);
-    this->read_fluxes_and_update_in_owned(U2, dt, IZ);
+    this->compute_fluxes_and_update(U2, dt, IZ);
   }
+
 
   if (this->m_viscosity.enabled)
   {
-    this->compute_viscous_fluxes_and_store_in_owned_and_ghosts(dt, IX);
-    this->read_fluxes_and_update_in_owned(U2, dt, IX);
-
-    this->compute_viscous_fluxes_and_store_in_owned_and_ghosts(dt, IY);
-    this->read_fluxes_and_update_in_owned(U2, dt, IY);
-
+    this->compute_viscous_fluxes_and_update(U2, dt, IX);
+    this->compute_viscous_fluxes_and_update(U2, dt, IY);
     if constexpr (dim == 3)
     {
-      this->compute_viscous_fluxes_and_store_in_owned_and_ghosts(dt, IZ);
-      this->read_fluxes_and_update_in_owned(U2, dt, IZ);
+      this->compute_viscous_fluxes_and_update(U2, dt, IZ);
     }
   }
 
@@ -212,25 +204,28 @@ GodunovImplemV0<dim, device_t>::convert_to_primitives(DataArrayBlock_t const & U
     this->m_hydro_settings,
     this->m_eos);
 
-  //
-  // step 2: copy primitives variables in ghost
-  //
-  const auto num_ghosted_cells = m_Q_ghosted.num_cells();
-  const auto num_vars = m_Q_ghosted.num_vars();
+  if (!this->m_mesh_ghost_exchanger_use_masked_data)
+  {
+    //
+    // step 2: copy primitives variables in ghost
+    //
+    const auto num_ghosted_cells = m_Q_ghosted.num_cells();
+    const auto num_vars = m_Q_ghosted.num_vars();
 
-  auto range_in = std::pair<std::size_t, std::size_t>(
-    num_ghosted_cells * num_vars * num_quads_mirrors,
-    num_ghosted_cells * num_vars * (num_quads_mirrors + num_quads_ghosts));
+    auto range_in = std::pair<std::size_t, std::size_t>(
+      num_ghosted_cells * num_vars * num_quads_mirrors,
+      num_ghosted_cells * num_vars * (num_quads_mirrors + num_quads_ghosts));
 
-  auto data_in = Kokkos::subview(m_Q_ghosted_mg.flat_view(), range_in);
+    auto data_in = Kokkos::subview(m_Q_ghosted_mg.flat_view(), range_in);
 
-  auto range_out = std::pair<std::size_t, std::size_t>(
-    num_ghosted_cells * num_vars * num_quads_owned,
-    num_ghosted_cells * num_vars * (num_quads_owned + num_quads_ghosts));
+    auto range_out = std::pair<std::size_t, std::size_t>(
+      num_ghosted_cells * num_vars * num_quads_owned,
+      num_ghosted_cells * num_vars * (num_quads_owned + num_quads_ghosts));
 
-  auto data_out = Kokkos::subview(m_Q_ghosted.flat_view(), range_out);
+    auto data_out = Kokkos::subview(m_Q_ghosted.flat_view(), range_out);
 
-  Kokkos::deep_copy(data_out, data_in);
+    Kokkos::deep_copy(data_out, data_in);
+  }
 
 } // GodunovImplemV0<dim, device_t>::convert_to_primitives
 
@@ -238,7 +233,7 @@ GodunovImplemV0<dim, device_t>::convert_to_primitives(DataArrayBlock_t const & U
 // =====================================================================
 template <size_t dim, typename device_t>
 void
-GodunovImplemV0<dim, device_t>::compute_limited_slopes_in_owned_and_ghosts()
+GodunovImplemV0<dim, device_t>::compute_limited_slopes()
 {
 
   KALYPSSO_PROFILING_REGION_DEVICE(this->m_profiling_mgr, NUM_SCHEME_SLOPES);
@@ -246,29 +241,35 @@ GodunovImplemV0<dim, device_t>::compute_limited_slopes_in_owned_and_ghosts()
   const auto num_quadrants_owned = this->m_amr_mgr.get_nb_owned();
   const auto num_quadrants_ghost = this->m_amr_mgr.get_nb_ghosts();
 
+  const auto num_quadrants_to_process = this->m_mesh_ghost_exchanger_use_masked_data
+                                          ? num_quadrants_owned
+                                          : num_quadrants_owned + num_quadrants_ghost;
+
   // compute limited slopes in all quadrants (owned + ghost)
   ComputeLimitedSlopesFunctor<dim, device_t>::apply_on_group(m_Q_ghosted,
                                                              m_Slopes_x,
                                                              m_Slopes_y,
                                                              m_Slopes_z,
-                                                             num_quadrants_owned +
-                                                               num_quadrants_ghost,
+                                                             num_quadrants_to_process,
                                                              this->m_hydro_settings);
 
-} // GodunovImplemV0<dim, device_t>::compute_limited_slopes_in_owned_and_ghosts
+} // GodunovImplemV0<dim, device_t>::compute_limited_slopes
 
 // =====================================================================
 // =====================================================================
 template <size_t dim, typename device_t>
 void
-GodunovImplemV0<dim, device_t>::compute_fluxes_and_store_in_owned_and_ghosts(real_t dt,
-                                                                             int    direction)
+GodunovImplemV0<dim, device_t>::compute_fluxes_and_store(real_t dt, int direction)
 {
 
   KALYPSSO_PROFILING_REGION_DEVICE(this->m_profiling_mgr, NUM_SCHEME_COMPUTE_FLUXES);
 
   const auto num_quadrants_owned = this->m_amr_mgr.get_nb_owned();
   const auto num_quadrants_ghost = this->m_amr_mgr.get_nb_ghosts();
+
+  const auto num_quadrants_to_process = this->m_mesh_ghost_exchanger_use_masked_data
+                                          ? num_quadrants_owned
+                                          : num_quadrants_owned + num_quadrants_ghost;
 
   // reshape flux to be a flux array in given direction
   m_Fluxes.reshape(get_flux_block_sizes<dim>(m_Q_ghosted.block_size(), direction));
@@ -283,7 +284,7 @@ GodunovImplemV0<dim, device_t>::compute_fluxes_and_store_in_owned_and_ghosts(rea
                                                      m_Slopes_y,
                                                      m_Slopes_z,
                                                      0,
-                                                     num_quadrants_owned + num_quadrants_ghost,
+                                                     num_quadrants_to_process,
                                                      direction,
                                                      this->m_hydro_settings,
                                                      this->m_eos,
@@ -296,13 +297,34 @@ GodunovImplemV0<dim, device_t>::compute_fluxes_and_store_in_owned_and_ghosts(rea
 // =====================================================================
 template <size_t dim, typename device_t>
 void
-GodunovImplemV0<dim, device_t>::compute_viscous_fluxes_and_store_in_owned_and_ghosts(real_t dt,
-                                                                                     int direction)
+GodunovImplemV0<dim, device_t>::compute_fluxes_and_update(DataArrayBlock_t const & U2,
+                                                          real_t                   dt,
+                                                          int                      direction)
+{
+
+  this->compute_fluxes_and_store(dt, direction);
+  if (this->m_mesh_ghost_exchanger_use_masked_data)
+  {
+    this->mpi_exchange(m_Fluxes, static_cast<size_t>(direction + 1));
+  }
+  this->read_fluxes_and_update(U2, dt, direction);
+
+} // GodunovImplemV0<dim, device_t>::compute_fluxes_and_update
+
+// =====================================================================
+// =====================================================================
+template <size_t dim, typename device_t>
+void
+GodunovImplemV0<dim, device_t>::compute_viscous_fluxes_and_store(real_t dt, int direction)
 {
   KALYPSSO_PROFILING_REGION_DEVICE(this->m_profiling_mgr, NUM_SCHEME_COMPUTE_VISCOUS_FLUXES);
 
   const auto num_quadrants_owned = this->m_amr_mgr.get_nb_owned();
   const auto num_quadrants_ghost = this->m_amr_mgr.get_nb_ghosts();
+
+  const auto num_quadrants_to_process = this->m_mesh_ghost_exchanger_use_masked_data
+                                          ? num_quadrants_owned
+                                          : num_quadrants_owned + num_quadrants_ghost;
 
   // reshape flux to be a flux array in given direction
   m_Fluxes.reshape(get_flux_block_sizes<dim>(m_Q_ghosted.block_size(), direction));
@@ -314,8 +336,7 @@ GodunovImplemV0<dim, device_t>::compute_viscous_fluxes_and_store_in_owned_and_gh
                                                             m_Fluxes,
                                                             m_Q_ghosted,
                                                             0,
-                                                            num_quadrants_owned +
-                                                              num_quadrants_ghost,
+                                                            num_quadrants_to_process,
                                                             direction,
                                                             this->m_viscosity,
                                                             dt);
@@ -326,9 +347,27 @@ GodunovImplemV0<dim, device_t>::compute_viscous_fluxes_and_store_in_owned_and_gh
 // =====================================================================
 template <size_t dim, typename device_t>
 void
-GodunovImplemV0<dim, device_t>::read_fluxes_and_update_in_owned(DataArrayBlock_t const & u_out,
-                                                                real_t                   dt,
-                                                                int                      direction)
+GodunovImplemV0<dim, device_t>::compute_viscous_fluxes_and_update(DataArrayBlock_t const & U2,
+                                                                  real_t                   dt,
+                                                                  int direction)
+{
+
+  this->compute_viscous_fluxes_and_store(dt, direction);
+  if (this->m_mesh_ghost_exchanger_use_masked_data)
+  {
+    this->mpi_exchange(m_Fluxes, static_cast<size_t>(direction + 1));
+  }
+  this->read_fluxes_and_update(U2, dt, direction);
+
+} // GodunovImplemV0<dim, device_t>::compute_viscous_fluxes_and_update
+
+// =====================================================================
+// =====================================================================
+template <size_t dim, typename device_t>
+void
+GodunovImplemV0<dim, device_t>::read_fluxes_and_update(DataArrayBlock_t const & u_out,
+                                                       real_t                   dt,
+                                                       int                      direction)
 {
 
   KALYPSSO_PROFILING_REGION_DEVICE(this->m_profiling_mgr, NUM_SCHEME_UPDATE);
